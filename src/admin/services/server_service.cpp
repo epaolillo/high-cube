@@ -66,6 +66,8 @@ struct CpuCounters {
 struct HostSample {
   std::string at;
   CpuCounters cpu;
+  bool cpuTempPresent = false;
+  double cpuTempCelsius = 0;
   double memoryTotalKb = 0;
   double memoryAvailableKb = 0;
   double diskTotalBytes = 0;
@@ -111,6 +113,13 @@ HostSample parseSample(const MetricRow& row) {
     sample.cpu.system = counter(cpu, "system");
     sample.cpu.idle = counter(cpu, "idle");
     sample.cpu.ok = true;
+  }
+  if (payload.contains("cpuTemperature") && payload.at("cpuTemperature").is_object()) {
+    const auto& temp = payload.at("cpuTemperature");
+    if (temp.value("present", false) && temp.contains("celsius") && temp.at("celsius").is_number()) {
+      sample.cpuTempPresent = true;
+      sample.cpuTempCelsius = temp.at("celsius").get<double>();
+    }
   }
   if (payload.contains("memory") && payload.at("memory").is_object()) {
     const auto& memory = payload.at("memory");
@@ -230,6 +239,9 @@ nlohmann::json latestJson(const HostSample& sample, std::optional<double> cpu) {
   if (cpu) {
     body["cpuPercent"] = *cpu;
   }
+  if (sample.cpuTempPresent) {
+    body["cpuTempCelsius"] = sample.cpuTempCelsius;
+  }
   if (!sample.gpuName.empty()) {
     body["gpuName"] = sample.gpuName;
   }
@@ -267,6 +279,8 @@ nlohmann::json chartFromSamples(const std::vector<HostSample>& samples) {
       std::string at;
       double cpu = 0;
       int cpuCount = 0;
+      double cpuTemp = 0;
+      int cpuTempCount = 0;
       double memory = 0;
       int memoryCount = 0;
       double disk = 0;
@@ -282,6 +296,7 @@ nlohmann::json chartFromSamples(const std::vector<HostSample>& samples) {
     };
     std::vector<Bucket> aggs(static_cast<std::size_t>(buckets));
     bool anyGpu = false;
+    bool anyCpuTemp = false;
     for (int i = 1; i < static_cast<int>(samples.size()); ++i) {
       const int bucket = (i - 1) * buckets / intervals;
       auto& agg = aggs[static_cast<std::size_t>(bucket)];
@@ -291,6 +306,11 @@ nlohmann::json chartFromSamples(const std::vector<HostSample>& samples) {
       if (previous.cpu.ok && current.cpu.ok) {
         agg.cpu += cpuPercent(previous.cpu, current.cpu);
         ++agg.cpuCount;
+      }
+      if (current.cpuTempPresent) {
+        anyCpuTemp = true;
+        agg.cpuTemp += current.cpuTempCelsius;
+        ++agg.cpuTempCount;
       }
       if (current.memoryTotalKb > 0) {
         agg.memory += percent(current.memoryTotalKb - current.memoryAvailableKb, current.memoryTotalKb);
@@ -333,6 +353,9 @@ nlohmann::json chartFromSamples(const std::vector<HostSample>& samples) {
                               {"load1", average(agg.load1, agg.loadCount)},
                               {"load5", average(agg.load5, agg.loadCount)},
                               {"load15", average(agg.load15, agg.loadCount)}};
+      if (anyCpuTemp) {
+        point["cpuTemp"] = average(agg.cpuTemp, agg.cpuTempCount);
+      }
       if (anyGpu) {
         point["gpu"] = average(agg.gpu, agg.gpuCount);
         point["gpuMemory"] = average(agg.gpuMemory, agg.gpuMemoryCount);

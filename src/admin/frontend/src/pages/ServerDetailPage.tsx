@@ -37,6 +37,7 @@ type ServerSeries = {
 
 type ServerLatest = {
   cpuPercent?: number;
+  cpuTempCelsius?: number;
   memoryUsedBytes?: number;
   memoryLimitBytes?: number;
   diskUsedBytes?: number;
@@ -89,6 +90,7 @@ const RANGES: { id: RangeId; minutes: number }[] = [
 type MetricPoint = {
   at: string;
   cpu: number | null;
+  cpuTemp?: number | null;
   memory: number | null;
   disk: number | null;
   load1: number | null;
@@ -461,7 +463,8 @@ export default function ServerDetailPage({ id: propId }: { id?: number } = {}) {
   const gpuName = latest?.gpuName;
   const gpuCount = latest?.gpuCount || 0;
   const gpuLabel = gpuCount > 1 ? `${t('gpu')} (${gpuCount})` : t('gpu');
-  const chartRows = (field: 'cpu' | 'memory' | 'disk' | 'gpu' | 'gpuMemory'): ChartRow[] =>
+  const hasCpuTemp = latest?.cpuTempCelsius != null;
+  const chartRows = (field: 'cpu' | 'cpuTemp' | 'memory' | 'disk' | 'gpu' | 'gpuMemory'): ChartRow[] =>
     points.flatMap((point) => {
       const value = point[field];
       if (value == null || Number.isNaN(value)) return [];
@@ -612,6 +615,16 @@ export default function ServerDetailPage({ id: propId }: { id?: number } = {}) {
           unit="%"
           onSelectWindow={server.status === 'online' ? (from, to) => requestAnalysis('cpu', from, to) : undefined}
         />
+        {hasCpuTemp && (
+          <MetricChart
+            title={t('cpuTemperature')}
+            data={chartRows('cpuTemp')}
+            yField="value"
+            range={range}
+            color={RETRO_PALETTE[4]}
+            unit="°C"
+          />
+        )}
         <ContainerCpuChart
           serverId={id}
           range={range}

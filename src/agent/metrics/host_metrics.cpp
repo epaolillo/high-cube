@@ -6,6 +6,7 @@
 #include <sys/wait.h>
 
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -93,6 +94,91 @@ nlohmann::json collectGpu() {
     return {{"present", false}};
   }
   return {{"present", true}, {"gpus", gpus}};
+}
+
+// CPU package temperature in degrees Celsius, read from Linux hwmon. Prefers the
+// well-known CPU sensor drivers (coretemp, k10temp, ...) and falls back to the
+// thermal zones. Returns present=false when no sensor is exposed (common in VMs).
+nlohmann::json collectCpuTemperature() {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+
+  // hwmon temperatures are reported in millidegrees Celsius.
+  const auto readMilliDegrees = [](const fs::path& path, double& celsius) -> bool {
+    std::ifstream in(path);
+    double milli = 0;
+    if (in >> milli) {
+      celsius = milli / 1000.0;
+      return true;
+    }
+    return false;
+  };
+
+  // The CPU temperature driver differs per platform (Intel, AMD, ARM boards).
+  static const std::set<std::string> kCpuDrivers = {"coretemp", "k10temp",   "k8temp",
+                                                     "zenpower", "cpu_thermal", "cpu-thermal"};
+  double best = 0;
+  bool found = false;
+
+  const fs::path hwmonRoot("/sys/class/hwmon");
+  if (fs::is_directory(hwmonRoot, ec)) {
+    for (const auto& device : fs::directory_iterator(hwmonRoot, ec)) {
+      std::string driver;
+      {
+        std::ifstream in(device.path() / "name");
+        std::getline(in, driver);
+        driver = trim(driver);
+      }
+      if (kCpuDrivers.find(driver) == kCpuDrivers.end()) {
+        continue;
+      }
+      // Keep the hottest tempN_input: it approximates the package temperature.
+      for (const auto& file : fs::directory_iterator(device.path(), ec)) {
+        const auto name = file.path().filename().string();
+        if (name.rfind("temp", 0) != 0 || name.find("_input") == std::string::npos) {
+          continue;
+        }
+        double celsius = 0;
+        if (readMilliDegrees(file.path(), celsius) && (!found || celsius > best)) {
+          best = celsius;
+          found = true;
+        }
+      }
+    }
+  }
+
+  // Fallback: thermal zones whose type names the CPU/package.
+  if (!found) {
+    const fs::path thermalRoot("/sys/class/thermal");
+    if (fs::is_directory(thermalRoot, ec)) {
+      for (const auto& zone : fs::directory_iterator(thermalRoot, ec)) {
+        if (zone.path().filename().string().rfind("thermal_zone", 0) != 0) {
+          continue;
+        }
+        std::string type;
+        {
+          std::ifstream in(zone.path() / "type");
+          std::getline(in, type);
+          type = trim(type);
+        }
+        const bool cpuZone = type.find("x86_pkg_temp") != std::string::npos ||
+                             type.find("cpu") != std::string::npos || type == "acpitz";
+        if (!cpuZone) {
+          continue;
+        }
+        double celsius = 0;
+        if (readMilliDegrees(zone.path() / "temp", celsius) && (!found || celsius > best)) {
+          best = celsius;
+          found = true;
+        }
+      }
+    }
+  }
+
+  if (!found) {
+    return {{"present", false}};
+  }
+  return {{"present", true}, {"celsius", best}};
 }
 
 // Physical cores and hardware threads. They do not change while the agent runs.
@@ -185,6 +271,7 @@ std::string collectHostMetricsJson() {
     in >> cpu >> user >> nice >> system >> idle;
     j["cpu"] = {{"user", user}, {"nice", nice}, {"system", system}, {"idle", idle}};
   }
+  j["cpuTemperature"] = collectCpuTemperature();
   {
     struct statvfs fs {};
     if (statvfs("/", &fs) == 0) {
