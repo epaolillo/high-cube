@@ -60,6 +60,9 @@ nlohmann::json StateService::dashboard(const ListQuery& servers, const ListQuery
   body["users"] = UserService(ctx_).list(users);
   body["baseDomains"] = SettingsService(ctx_).listBaseDomains(domains);
   body["metricsTtlDays"] = SettingsService(ctx_).getMetricsSettings().value("metricsTtlDays", 7);
+  const auto network = SettingsService(ctx_).getNetworkSettings();
+  body["fixedContainerIps"] = network.value("fixedContainerIps", true);
+  body["highcubeSubnet"] = network.value("highcubeSubnet", "10.0.2.0/24");
 
   nlohmann::json online = nlohmann::json::array();
   if (ctx_.presence) {

@@ -21,7 +21,11 @@ public:
 
   explicit DockerRuntime(std::string dataDir);
 
-  void ensureNetwork();
+  // Creates the highcube bridge when it is missing. subnet is a CIDR such as
+  // 10.0.2.0/24 and is applied only at creation; an existing network is left as it is.
+  void ensureNetwork(const std::string& subnet = "");
+  // Remember each container's current address so Docker asks for it again after a reboot.
+  void pinHighcubeIps(bool enabled, const std::string& subnet);
   void handleDeploy(const ::highcube::DeployReplica& order, StatusCallback cb, LogCallback logCb = {});
   void handleStop(const ::highcube::StopReplica& order, StatusCallback cb);
   void handleRestart(const ::highcube::RestartReplica& order, StatusCallback cb);
@@ -52,6 +56,12 @@ private:
                                    const LogCallback& logCb) const;
   // Address on the highcube network, empty when the container is not attached.
   std::string highcubeIp(const std::string& containerId) const;
+  // First free address on the live highcube subnet. preferred is used when it is free.
+  // Caller holds networkMutex_.
+  std::string allocateHighcubeIp(const std::string& preferred) const;
+  // Disconnect and reconnect one container with --ip so the address is part of its config.
+  // Caller holds networkMutex_.
+  void pinContainer(const std::string& containerId) const;
   // inspectStatus once Docker stops reporting "starting": the first health result only comes
   // after --health-interval, and "unhealthy" after --health-retries more probes.
   std::string waitWhileStarting(const std::string& containerId,
@@ -80,6 +90,8 @@ private:
                                        const std::string& currentContainerId) const;
 
   std::string dataDir_;
+  // Serializes address allocation with docker run and with pinning.
+  mutable std::mutex networkMutex_;
   mutable std::mutex cancelMutex_;
   mutable std::unordered_set<int64_t> cancelledReplicas_;
   mutable std::unordered_map<int64_t, int> activePids_;

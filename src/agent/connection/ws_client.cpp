@@ -207,6 +207,17 @@ void WsClient::handleEnvelope(const ::highcube::Envelope& envelope) {
       }
       break;
     }
+    case ::highcube::PIN_CONTAINER_IPS: {
+      ::highcube::PinContainerIps order;
+      if (order.ParseFromString(envelope.payload())) {
+        // Disconnecting every container takes a moment; keep the socket loop responsive.
+        auto self = shared_from_this();
+        std::thread([self, order]() {
+          self->runtime_.pinHighcubeIps(order.enabled(), order.subnet());
+        }).detach();
+      }
+      break;
+    }
     case ::highcube::RESTART_REPLICA: {
       ::highcube::RestartReplica order;
       if (order.ParseFromString(envelope.payload())) {

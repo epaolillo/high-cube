@@ -1,5 +1,5 @@
 import { DeleteOutlined, EditOutlined, PlusOutlined, SyncOutlined } from '@ant-design/icons';
-import { Form, Input, InputNumber, List, Modal, Progress, Select, Tag, Tooltip, Typography, message } from 'antd';
+import { Form, Input, InputNumber, List, Modal, Progress, Select, Switch, Tag, Tooltip, Typography, message } from 'antd';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import Swal from 'sweetalert2';
@@ -36,12 +36,15 @@ export function SettingsSector({ readOnly = false }: { readOnly?: boolean }) {
   const servers = data.servers.rows as ServerOption[];
   const total = data.baseDomains.total;
   const ttl = data.metricsTtlDays;
+  const fixedIps = data.fixedContainerIps;
+  const subnet = data.highcubeSubnet;
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [domainOpen, setDomainOpen] = useState(false);
   const [accessEdit, setAccessEdit] = useState<DomainRow | null>(null);
   const [domainForm] = Form.useForm();
   const [accessForm] = Form.useForm();
   const [metricsModal, setMetricsModal] = useState<{ ttl: number } | null>(null);
+  const [networkModal, setNetworkModal] = useState<{ enabled: boolean; subnet: string } | null>(null);
 
   // Redeploy-all progress state.
   const [redeployOpen, setRedeployOpen] = useState(false);
@@ -96,6 +99,21 @@ export function SettingsSector({ readOnly = false }: { readOnly?: boolean }) {
     await api.patch('/settings/metrics', { metricsTtlDays: metricsModal.ttl });
     message.success(t('saved'));
     setMetricsModal(null);
+    refresh();
+  };
+  const submitNetwork = async () => {
+    if (!networkModal) return;
+    const nextSubnet = networkModal.subnet.trim();
+    if (!/^\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}$/.test(nextSubnet)) {
+      message.error(t('highcubeSubnetInvalid'));
+      return;
+    }
+    await api.patch('/settings/network', {
+      fixedContainerIps: networkModal.enabled,
+      highcubeSubnet: nextSubnet,
+    });
+    message.success(t('saved'));
+    setNetworkModal(null);
     refresh();
   };
 
@@ -203,6 +221,30 @@ export function SettingsSector({ readOnly = false }: { readOnly?: boolean }) {
                 type="button"
                 className="hc-iconbtn rt-btn rt-btn--icon rt-btn--terminal"
                 onClick={() => setMetricsModal({ ttl: ttl ?? 7 })}
+              >
+                <EditOutlined />
+              </button>
+            </Tooltip>
+          </div>
+
+          <div className="hc-readout rt-lcd">
+            <b className="hc-readout__value hc-readout__value--compact rt-lcd-text">
+              {fixedIps == null ? '—' : t(fixedIps ? 'fixedContainerIpsOn' : 'fixedContainerIpsOff')}
+            </b>
+            <span className="hc-readout__label rt-lcd-text">
+              {t('fixedContainerIps')}
+              {fixedIps && subnet ? (
+                <span style={{ display: 'block', marginTop: 4, fontSize: 12, letterSpacing: 0 }}>{subnet}</span>
+              ) : null}
+            </span>
+            <img className="hc-readout__chart" src="/retro/decor/lcd-chart.png" alt="" />
+            <Tooltip title={t('edit')}>
+              <button
+                type="button"
+                className="hc-iconbtn rt-btn rt-btn--icon rt-btn--terminal"
+                onClick={() =>
+                  setNetworkModal({ enabled: fixedIps !== false, subnet: subnet || '10.0.2.0/24' })
+                }
               >
                 <EditOutlined />
               </button>
@@ -350,6 +392,37 @@ export function SettingsSector({ readOnly = false }: { readOnly?: boolean }) {
           style={{ width: '100%' }}
           value={metricsModal?.ttl}
           onChange={(v) => setMetricsModal({ ttl: v || 7 })}
+        />
+      </Modal>
+
+      <Modal
+        title={t('fixedContainerIps')}
+        open={!!networkModal}
+        onCancel={() => setNetworkModal(null)}
+        okButtonProps={{ type: 'primary' }}
+        okText={t('save')}
+        cancelText={t('cancel')}
+        onOk={submitNetwork}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <Typography.Text>{t('fixedContainerIps')}</Typography.Text>
+          <Switch
+            checked={!!networkModal?.enabled}
+            onChange={(enabled) =>
+              setNetworkModal((current) => (current ? { ...current, enabled } : current))
+            }
+          />
+        </div>
+        <Typography.Paragraph type="secondary" style={{ marginTop: 12 }}>
+          {t('fixedContainerIpsHint')}
+        </Typography.Paragraph>
+        <Typography.Text>{t('highcubeSubnet')}</Typography.Text>
+        <Input
+          style={{ marginTop: 8 }}
+          value={networkModal?.subnet}
+          onChange={(event) =>
+            setNetworkModal((current) => (current ? { ...current, subnet: event.target.value } : current))
+          }
         />
       </Modal>
 

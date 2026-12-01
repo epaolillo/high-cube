@@ -60,6 +60,8 @@ public:
   void stopContainer(int64_t serverId, int64_t replicaId, int64_t applicationId,
                      const std::string& containerId);
   void reconcileServer(int64_t serverId);
+  // Sends the fixed-address setting to every connected agent.
+  void applyFixedContainerIps();
   void restartReplica(int64_t replicaId);
   // hostPath is relative to /var/lib/data, empty for a Docker-managed volume.
   void deleteVolumeOnServers(const std::string& volumeName, const std::string& hostPath);

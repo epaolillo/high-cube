@@ -110,6 +110,8 @@ public:
   nlohmann::json autocompleteBaseDomains(const std::string& q);
   nlohmann::json getMetricsSettings();
   nlohmann::json updateMetricsSettings(const nlohmann::json& body);
+  nlohmann::json getNetworkSettings();
+  nlohmann::json updateNetworkSettings(const nlohmann::json& body);
 
 private:
   AppContext& ctx_;

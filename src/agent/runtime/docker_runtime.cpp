@@ -11,6 +11,7 @@
 #include <cctype>
 #include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -205,6 +206,105 @@ bool replicaIdFromContainerName(const std::string& name, int64_t& replicaId) {
   }
 }
 
+struct Ipv4Subnet {
+  std::uint32_t network = 0;
+  std::uint32_t broadcast = 0;
+  std::uint32_t gateway = 0;
+  int prefix = 0;
+  bool ok = false;
+};
+
+std::string trimCopy(std::string value) {
+  while (!value.empty() && (value.back() == '\n' || value.back() == '\r' || value.back() == ' ' ||
+                            value.back() == '\t')) {
+    value.pop_back();
+  }
+  std::size_t begin = 0;
+  while (begin < value.size() && (value[begin] == ' ' || value[begin] == '\t')) {
+    ++begin;
+  }
+  return value.substr(begin);
+}
+
+std::optional<std::uint32_t> parseIpv4(const std::string& text) {
+  unsigned parts[4] = {};
+  char dots[3] = {};
+  std::istringstream in(text);
+  if (!(in >> parts[0] >> dots[0] >> parts[1] >> dots[1] >> parts[2] >> dots[2] >> parts[3])) {
+    return std::nullopt;
+  }
+  if (dots[0] != '.' || dots[1] != '.' || dots[2] != '.') {
+    return std::nullopt;
+  }
+  char extra = 0;
+  if (in >> extra) {
+    return std::nullopt;
+  }
+  for (const unsigned part : parts) {
+    if (part > 255) {
+      return std::nullopt;
+    }
+  }
+  return (parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3];
+}
+
+std::string formatIpv4(std::uint32_t ip) {
+  std::ostringstream out;
+  out << ((ip >> 24) & 255) << '.' << ((ip >> 16) & 255) << '.' << ((ip >> 8) & 255) << '.'
+      << (ip & 255);
+  return out.str();
+}
+
+// Accepts a.b.c.d/nn with a prefix from 16 to 28. Host bits are masked off.
+std::optional<Ipv4Subnet> parseSubnet(const std::string& cidr) {
+  const auto slash = cidr.find('/');
+  if (slash == std::string::npos) {
+    return std::nullopt;
+  }
+  const auto address = parseIpv4(cidr.substr(0, slash));
+  int prefix = 0;
+  try {
+    prefix = std::stoi(cidr.substr(slash + 1));
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  if (!address || prefix < 16 || prefix > 28) {
+    return std::nullopt;
+  }
+  const std::uint32_t mask = 0xFFFFFFFFu << (32 - prefix);
+  Ipv4Subnet subnet;
+  subnet.network = *address & mask;
+  subnet.broadcast = subnet.network | ~mask;
+  subnet.gateway = subnet.network + 1;
+  subnet.prefix = prefix;
+  subnet.ok = subnet.gateway < subnet.broadcast;
+  return subnet.ok ? std::optional<Ipv4Subnet>(subnet) : std::nullopt;
+}
+
+std::string addressOnly(std::string value) {
+  value = trimCopy(std::move(value));
+  const auto slash = value.find('/');
+  if (slash != std::string::npos) {
+    value.resize(slash);
+  }
+  return value;
+}
+
+std::vector<std::string> splitKeep(const std::string& text, char separator) {
+  std::vector<std::string> parts;
+  std::string current;
+  for (const char ch : text) {
+    if (ch == separator) {
+      parts.push_back(current);
+      current.clear();
+    } else {
+      current.push_back(ch);
+    }
+  }
+  parts.push_back(current);
+  return parts;
+}
+
 std::vector<std::string> splitLines(const std::string& text) {
   std::vector<std::string> lines;
   std::istringstream input(text);
@@ -334,9 +434,123 @@ std::string containerStatsPayload(std::string cpuPart, const std::string& memPar
 
 DockerRuntime::DockerRuntime(std::string dataDir) : dataDir_(std::move(dataDir)) {}
 
-void DockerRuntime::ensureNetwork() {
-  if (dockerCode({"network", "inspect", "highcube"}) != 0) {
-    docker({"network", "create", "--attachable", "highcube"});
+void DockerRuntime::ensureNetwork(const std::string& subnet) {
+  if (dockerCode({"network", "inspect", "highcube"}) == 0) {
+    return;
+  }
+  std::vector<std::string> args = {"network", "create", "--attachable"};
+  if (const auto parsed = parseSubnet(trimCopy(subnet))) {
+    args.push_back("--subnet");
+    args.push_back(formatIpv4(parsed->network) + "/" + std::to_string(parsed->prefix));
+  }
+  args.push_back("highcube");
+  if (dockerCode(args) != 0) {
+    spdlog::error("failed to create the highcube network");
+  }
+}
+
+std::string DockerRuntime::allocateHighcubeIp(const std::string& preferred) const {
+  std::string cidr;
+  std::string gatewayText;
+  {
+    const auto lines = splitLines(docker(
+        {"network", "inspect", "--format",
+         "{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}}{{println}}{{end}}", "highcube"}));
+    if (!lines.empty()) {
+      std::istringstream row(lines.front());
+      row >> cidr >> gatewayText;
+    }
+  }
+  const auto subnet = parseSubnet(cidr);
+  if (!subnet) {
+    spdlog::error("highcube network has no usable IPv4 subnet ({})", cidr);
+    return "";
+  }
+  std::unordered_set<std::string> used;
+  const auto assigned = docker(
+      {"network", "inspect", "--format", "{{range .Containers}}{{.IPv4Address}} {{end}}", "highcube"});
+  std::istringstream assignedStream(assigned);
+  std::string token;
+  while (assignedStream >> token) {
+    const auto ip = addressOnly(token);
+    if (parseIpv4(ip)) {
+      used.insert(ip);
+    }
+  }
+  const auto gatewayIp = parseIpv4(addressOnly(gatewayText));
+  const std::uint32_t gateway = gatewayIp ? *gatewayIp : subnet->gateway;
+  const auto wanted = addressOnly(preferred);
+  if (const auto preferredIp = parseIpv4(wanted)) {
+    const bool inside = *preferredIp > subnet->network && *preferredIp < subnet->broadcast &&
+                        *preferredIp != gateway;
+    if (inside && used.count(wanted) == 0) {
+      return wanted;
+    }
+  }
+  for (std::uint32_t ip = subnet->network + 1; ip < subnet->broadcast; ++ip) {
+    if (ip == gateway) {
+      continue;
+    }
+    const auto text = formatIpv4(ip);
+    if (used.count(text) == 0) {
+      return text;
+    }
+  }
+  spdlog::error("highcube network {} has no free address", cidr);
+  return "";
+}
+
+void DockerRuntime::pinContainer(const std::string& containerId) const {
+  if (containerId.empty()) {
+    return;
+  }
+  const auto raw = trimCopy(docker(
+      {"inspect", "--format",
+       "{{.Name}}|{{with index .NetworkSettings.Networks \"highcube\"}}{{.IPAddress}}|{{if .IPAMConfig}}{{.IPAMConfig.IPv4Address}}{{end}}|{{range .Aliases}}{{.}} {{end}}{{end}}",
+       containerId}));
+  const auto parts = splitKeep(raw, '|');
+  if (parts.size() < 4) {
+    return;
+  }
+  const auto name = parts[0].empty() || parts[0][0] != '/' ? parts[0] : parts[0].substr(1);
+  const auto current = addressOnly(parts[1]);
+  const auto requested = addressOnly(parts[2]);
+  if (!parseIpv4(current) || !requested.empty()) {
+    return;
+  }
+  std::vector<std::string> connectArgs = {"network", "connect", "--ip", current};
+  std::istringstream aliases(parts[3]);
+  std::string alias;
+  while (aliases >> alias) {
+    if (alias == name || alias == containerId || alias == containerId.substr(0, 12)) {
+      continue;
+    }
+    connectArgs.push_back("--alias");
+    connectArgs.push_back(alias);
+  }
+  connectArgs.push_back("highcube");
+  connectArgs.push_back(containerId);
+  if (dockerCode({"network", "disconnect", "highcube", containerId}) != 0) {
+    spdlog::warn("could not detach {} from highcube to pin {}", name, current);
+    return;
+  }
+  if (dockerCode(connectArgs) != 0) {
+    spdlog::error("could not pin {} to {}; attaching it again without a fixed address", name, current);
+    dockerCode({"network", "connect", "highcube", containerId});
+    return;
+  }
+  spdlog::info("pinned {} to {}", name, current);
+}
+
+void DockerRuntime::pinHighcubeIps(bool enabled, const std::string& subnet) {
+  if (!enabled) {
+    return;
+  }
+  std::lock_guard lock(networkMutex_);
+  ensureNetwork(subnet);
+  const auto ids = splitLines(docker({"ps", "-aq", "--filter", "network=highcube"}));
+  for (const auto& id : ids) {
+    pinContainer(id);
   }
 }
 
@@ -610,7 +824,6 @@ void DockerRuntime::handleDeploy(const ::highcube::DeployReplica& order, StatusC
   };
 
   try {
-    ensureNetwork();
     std::string image;
     if (pullImage) {
       // Prebuilt app image: pull the registry reference and run it.
@@ -833,18 +1046,43 @@ void DockerRuntime::handleDeploy(const ::highcube::DeployReplica& order, StatusC
       runArgs.push_back("20s");
     }
 
-    runArgs.push_back(image);
-    if (cancelled()) {
-      return;
+    int runCode = 0;
+    {
+      // Hold the lock through docker run so two replicas cannot take the same address.
+      std::unique_lock lock(networkMutex_, std::defer_lock);
+      if (order.fixed_ip()) {
+        lock.lock();
+        ensureNetwork(order.network_subnet());
+        const auto ip = allocateHighcubeIp(order.container_ip());
+        if (ip.empty()) {
+          status.set_status("failed");
+          status.set_message("no free address on the highcube network");
+          if (logCb) {
+            logCb("deploy", "No free address on the highcube network\n");
+          }
+          cb(status);
+          return;
+        }
+        runArgs.push_back("--ip");
+        runArgs.push_back(ip);
+        if (logCb) {
+          logCb("deploy", "Fixed address " + ip + "\n");
+        }
+      } else {
+        ensureNetwork();
+      }
+      runArgs.push_back(image);
+      if (cancelled()) {
+        return;
+      }
+      status.set_status("starting");
+      status.set_message("starting container");
+      cb(status);
+      if (logCb) {
+        logCb("deploy", "Starting container " + name + "\n");
+      }
+      runCode = dockerStreaming(runArgs, logCb, "deploy", order.replica_id());
     }
-    status.set_status("starting");
-    status.set_message("starting container");
-    cb(status);
-    if (logCb) {
-      logCb("deploy", "Starting container " + name + "\n");
-    }
-
-    int runCode = dockerStreaming(runArgs, logCb, "deploy", order.replica_id());
     if (cancelled()) {
       return;
     }
@@ -1043,13 +1281,17 @@ void DockerRuntime::handleStop(const ::highcube::StopReplica& order, StatusCallb
 }
 
 void DockerRuntime::handleRestart(const ::highcube::RestartReplica& order, StatusCallback cb) {
+  if (order.fixed_ip() && !order.container_id().empty()) {
+    std::lock_guard lock(networkMutex_);
+    // Pin first: a dynamic address can move when the container starts again.
+    pinContainer(order.container_id());
+  }
   if (!order.container_id().empty()) {
     dockerCode({"restart", order.container_id()});
   }
   ::highcube::ContainerStatus status;
   status.set_replica_id(order.replica_id());
   status.set_container_id(order.container_id());
-  // A restart can hand out another address on the highcube network.
   if (const std::string ip = highcubeIp(order.container_id()); !ip.empty()) {
     status.set_container_ip(ip);
   }

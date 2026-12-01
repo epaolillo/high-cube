@@ -879,6 +879,10 @@
   width: 30px;
   height: 30px;
 }
+.hc-readout__value--compact {
+  font-size: 32px;
+  line-height: 1;
+}
 
 /* Base domains render as small phosphor screens. */
 .hc-row.hc-domain-row {

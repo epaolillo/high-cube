@@ -50,7 +50,6 @@ int main(int argc, char** argv) {
     }
 
     DockerRuntime runtime(config.dataDir);
-    runtime.ensureNetwork();
 
     net::io_context ioc{1};
     auto client = std::make_shared<WsClient>(ioc, config, runtime);

@@ -21,6 +21,8 @@ type DashboardData = {
   users: Paged<unknown>;
   baseDomains: Paged<unknown>;
   metricsTtlDays: number | null;
+  fixedContainerIps: boolean | null;
+  highcubeSubnet: string | null;
   onlineUserIds: number[];
 };
 
@@ -55,6 +57,8 @@ export function DashboardStateProvider({ children }: { children: ReactNode }) {
     users: empty(),
     baseDomains: empty(),
     metricsTtlDays: null,
+    fixedContainerIps: null,
+    highcubeSubnet: null,
     onlineUserIds: [],
   });
 
@@ -112,6 +116,8 @@ export function DashboardStateProvider({ children }: { children: ReactNode }) {
             total: body.baseDomains?.total || 0,
           },
           metricsTtlDays: typeof body.metricsTtlDays === 'number' ? body.metricsTtlDays : null,
+          fixedContainerIps: typeof body.fixedContainerIps === 'boolean' ? body.fixedContainerIps : null,
+          highcubeSubnet: typeof body.highcubeSubnet === 'string' ? body.highcubeSubnet : null,
           onlineUserIds: body.onlineUserIds || [],
         });
       } catch {

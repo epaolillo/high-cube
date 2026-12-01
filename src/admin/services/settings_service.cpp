@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <ctime>
 #include <iomanip>
 #include <optional>
@@ -47,6 +48,52 @@ std::optional<int64_t> parseAccessServerId(Repositories& repos, const nlohmann::
 // Process history only feeds Quick Commands, so it expires on its own clock
 // instead of the metrics TTL (seven days by default).
 constexpr int kProcessSnapshotTtlHours = 48;
+constexpr const char* kFixedIpsKey = "highcube_fixed_ips";
+constexpr const char* kSubnetKey = "highcube_subnet";
+constexpr const char* kDefaultSubnet = "10.0.2.0/24";
+
+// a.b.c.d/nn with prefix 16..28. Host bits are cleared so 10.0.2.15/24 becomes 10.0.2.0/24.
+std::optional<std::string> canonicalSubnet(const std::string& cidr) {
+  const auto slash = cidr.find('/');
+  if (slash == std::string::npos) {
+    return std::nullopt;
+  }
+  unsigned parts[4] = {};
+  char dots[3] = {};
+  std::istringstream in(cidr.substr(0, slash));
+  if (!(in >> parts[0] >> dots[0] >> parts[1] >> dots[1] >> parts[2] >> dots[2] >> parts[3])) {
+    return std::nullopt;
+  }
+  char extra = 0;
+  if (dots[0] != '.' || dots[1] != '.' || dots[2] != '.' || (in >> extra)) {
+    return std::nullopt;
+  }
+  for (const unsigned part : parts) {
+    if (part > 255) {
+      return std::nullopt;
+    }
+  }
+  int prefix = 0;
+  try {
+    size_t used = 0;
+    prefix = std::stoi(cidr.substr(slash + 1), &used);
+    if (used != cidr.size() - slash - 1) {
+      return std::nullopt;
+    }
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  if (prefix < 16 || prefix > 28) {
+    return std::nullopt;
+  }
+  const auto address = (parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3];
+  const std::uint32_t mask = 0xFFFFFFFFu << (32 - prefix);
+  const auto network = address & mask;
+  std::ostringstream out;
+  out << ((network >> 24) & 255) << '.' << ((network >> 16) & 255) << '.' << ((network >> 8) & 255)
+      << '.' << (network & 255) << '/' << prefix;
+  return out.str();
+}
 
 std::string isoUtc(std::chrono::system_clock::time_point tp) {
   const std::time_t t = std::chrono::system_clock::to_time_t(tp);
@@ -147,6 +194,33 @@ nlohmann::json SettingsService::updateMetricsSettings(const nlohmann::json& body
   MetricsRetentionService retention(ctx_);
   retention.runOnce();
   return getMetricsSettings();
+}
+
+nlohmann::json SettingsService::getNetworkSettings() {
+  const bool enabled = ctx_.repos->getSetting(kFixedIpsKey, "1") != "0";
+  auto subnet = ctx_.repos->getSetting(kSubnetKey, kDefaultSubnet);
+  if (const auto canonical = canonicalSubnet(subnet)) {
+    subnet = *canonical;
+  } else {
+    subnet = kDefaultSubnet;
+  }
+  return {{"fixedContainerIps", enabled}, {"highcubeSubnet", subnet}};
+}
+
+nlohmann::json SettingsService::updateNetworkSettings(const nlohmann::json& body) {
+  if (!body.contains("fixedContainerIps") || !body.at("fixedContainerIps").is_boolean()) {
+    throw std::invalid_argument("fixedContainerIps is required");
+  }
+  const auto subnet = canonicalSubnet(body.value("highcubeSubnet", std::string{kDefaultSubnet}));
+  if (!subnet) {
+    throw std::invalid_argument("highcube subnet must look like 10.0.2.0/24");
+  }
+  ctx_.repos->setSetting(kFixedIpsKey, body.at("fixedContainerIps").get<bool>() ? "1" : "0");
+  ctx_.repos->setSetting(kSubnetKey, *subnet);
+  if (ctx_.agentHub) {
+    ctx_.agentHub->applyFixedContainerIps();
+  }
+  return getNetworkSettings();
 }
 
 MetricsRetentionService::MetricsRetentionService(AppContext& ctx) : ctx_(ctx) {}

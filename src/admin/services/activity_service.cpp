@@ -68,6 +68,7 @@ DerivedActivity deriveActivity(const std::string& method, const std::string& rou
       {"PATCH /api/settings/base-domains/:id", "baseDomain.setAccessPoint|baseDomain"},
       {"DELETE /api/settings/base-domains/:id", "baseDomain.delete|baseDomain"},
       {"PATCH /api/settings/metrics", "settings.updateMetrics|settings"},
+      {"PATCH /api/settings/network", "settings.updateNetwork|settings"},
       {"POST /api/servers", "server.create|server"},
       {"PATCH /api/servers/:id", "server.update|server"},
       {"POST /api/servers/:id/token", "server.rotateToken|server"},

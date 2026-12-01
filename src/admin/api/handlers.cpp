@@ -259,6 +259,15 @@ void registerHandlers(Router& router, AppContext& ctx) {
     return jsonResponse(http::status::ok, SettingsService(ctx).updateMetricsSettings(
                                               nlohmann::json::parse(c.request.body())));
   });
+  router.add("GET", "/api/settings/network", true, [&](RequestContext& c) {
+    if (!requireAdmin(c, ctx)) return errorResponse(http::status::forbidden, "Forbidden");
+    return jsonResponse(http::status::ok, SettingsService(ctx).getNetworkSettings());
+  });
+  router.add("PATCH", "/api/settings/network", true, [&](RequestContext& c) {
+    if (!requireAdmin(c, ctx)) return errorResponse(http::status::forbidden, "Forbidden");
+    return jsonResponse(http::status::ok, SettingsService(ctx).updateNetworkSettings(
+                                              nlohmann::json::parse(c.request.body())));
+  });
 
   router.add("GET", "/api/servers", true, [&](RequestContext& c) {
     if (!requireAdmin(c, ctx)) return errorResponse(http::status::forbidden, "Forbidden");

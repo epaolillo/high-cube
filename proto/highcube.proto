@@ -29,6 +29,8 @@ enum MessageKind {
   QUICK_COMMAND = 15;
   VPN_APPLY = 16;
   SET_HOSTNAME = 17;
+  // Ask the agent to pin every highcube container to the address it already has.
+  PIN_CONTAINER_IPS = 18;
 
   // Agent -> Admin
   REGISTER = 100;
@@ -89,6 +91,17 @@ message DeployReplica {
   bool no_cache = 20;           // docker build --no-cache
   repeated PortMapping port_mappings = 21;
   bool use_gpu = 22;            // pass the host NVIDIA GPU into the container (docker run --gpus all)
+  // When fixed_ip is set, docker run asks for this address. Empty means the agent
+  // picks the first free address in the highcube subnet.
+  string container_ip = 23;
+  bool fixed_ip = 24;
+  string network_subnet = 25; // CIDR used when the agent has to create the network
+}
+
+// Admin -> Agent: pin current highcube addresses so a reboot does not reassign them.
+message PinContainerIps {
+  bool enabled = 1;
+  string subnet = 2; // CIDR, for example 10.0.2.0/24. Used only if the network does not exist yet.
 }
 
 message StopReplica {
@@ -105,6 +118,7 @@ message ReconcileReplicas {
 message RestartReplica {
   int64 replica_id = 1;
   string container_id = 2;
+  bool fixed_ip = 3; // pin the current address before restarting so it survives the restart
 }
 
 message SubscribeLogs {

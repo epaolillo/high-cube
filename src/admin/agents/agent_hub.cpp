@@ -412,6 +412,7 @@ void AgentHub::handleRegister(AgentSession::Pointer session, const ::highcube::R
   }
   spdlog::info("agent registered: {} ({})", server->name, server->id);
   reconcileServer(server->id);
+  applyFixedContainerIps();
   if (vpnRegistered_) {
     try {
       vpnRegistered_(server->id, session->remoteIp());
@@ -1244,6 +1245,14 @@ void AgentHub::deployReplica(int64_t replicaId) {
   order.set_max_restart_count(app->maxRestartCount);
   order.set_no_cache(deployment->noCache);
   order.set_use_gpu(app->useGpu);
+  const bool fixedIps = repos_.getSetting("highcube_fixed_ips", "1") == "1";
+  order.set_fixed_ip(fixedIps);
+  if (fixedIps) {
+    order.set_network_subnet(repos_.getSetting("highcube_subnet", "10.0.2.0/24"));
+    if (!replica->containerIp.empty()) {
+      order.set_container_ip(replica->containerIp);
+    }
+  }
   for (const auto& mapping : app->portMappings) {
     auto* port = order.add_port_mappings();
     port->set_container_port(mapping.containerPort);
@@ -1314,6 +1323,28 @@ void AgentHub::reconcileServer(int64_t serverId) {
   session->send(makeEnvelope(::highcube::RECONCILE_REPLICAS, order));
 }
 
+void AgentHub::applyFixedContainerIps() {
+  std::vector<AgentSession::Pointer> sessions;
+  {
+    std::lock_guard lock(mutex_);
+    for (const auto& [id, session] : sessionsByServer_) {
+      (void)id;
+      if (session) {
+        sessions.push_back(session);
+      }
+    }
+  }
+  if (sessions.empty()) {
+    return;
+  }
+  ::highcube::PinContainerIps order;
+  order.set_enabled(repos_.getSetting("highcube_fixed_ips", "1") == "1");
+  order.set_subnet(repos_.getSetting("highcube_subnet", "10.0.2.0/24"));
+  for (const auto& session : sessions) {
+    session->send(makeEnvelope(::highcube::PIN_CONTAINER_IPS, order));
+  }
+}
+
 void AgentHub::restartReplica(int64_t replicaId) {
   auto replica = repos_.findReplicaById(replicaId);
   auto session = replica ? sessionForServer(replica->serverId) : nullptr;
@@ -1323,6 +1354,7 @@ void AgentHub::restartReplica(int64_t replicaId) {
   ::highcube::RestartReplica order;
   order.set_replica_id(replica->id);
   order.set_container_id(replica->containerId);
+  order.set_fixed_ip(repos_.getSetting("highcube_fixed_ips", "1") == "1");
   session->send(makeEnvelope(::highcube::RESTART_REPLICA, order));
 }
 
