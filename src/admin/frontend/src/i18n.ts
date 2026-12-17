@@ -261,6 +261,10 @@ const resources = {
       branch: 'Branch',
       baseDirectory: 'Base directory',
       dockerfilePath: 'Dockerfile path',
+      baseDirectoryHint:
+        'Folder of the repository used as the build context. Use / for the repository root.',
+      dockerfilePathHint:
+        'Dockerfile to build, relative to the base directory. Change it when the repository has several Dockerfiles, for example services/api/Dockerfile.',
       useGpu: 'Use GPU',
       useGpuHint:
         'Pass the host NVIDIA GPU into the container (docker run --gpus all). The server needs the NVIDIA driver and nvidia-container-toolkit. Toggling this redeploys the application.',
@@ -948,6 +952,10 @@ const resources = {
       branch: 'Rama',
       baseDirectory: 'Directorio base',
       dockerfilePath: 'Ruta del Dockerfile',
+      baseDirectoryHint:
+        'Carpeta del repositorio usada como contexto de build. Usá / para la raíz del repositorio.',
+      dockerfilePathHint:
+        'Dockerfile a construir, relativo al directorio base. Cambialo cuando el repositorio tenga varios Dockerfile, por ejemplo services/api/Dockerfile.',
       useGpu: 'Usar GPU',
       useGpuHint:
         'Pasa la GPU NVIDIA del host al contenedor (docker run --gpus all). El servidor necesita el driver NVIDIA y el nvidia-container-toolkit. Cambiar esta opción redespliega la aplicación.',

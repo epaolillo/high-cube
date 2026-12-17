@@ -32,6 +32,41 @@ std::string toLower(std::string value) {
   return value;
 }
 
+std::string trimCopy(const std::string& value) {
+  const auto begin = value.find_first_not_of(" \t\r\n");
+  if (begin == std::string::npos) {
+    return {};
+  }
+  const auto end = value.find_last_not_of(" \t\r\n");
+  return value.substr(begin, end - begin + 1);
+}
+
+// Paths inside the repository checkout (base directory, Dockerfile path) must never leave it:
+// no control characters, no backslashes and no ".." segment.
+bool isSafeRepoPath(const std::string& value) {
+  if (value.size() > 255) {
+    return false;
+  }
+  for (unsigned char c : value) {
+    if (c < 0x20 || c == 0x7f || c == '\\') {
+      return false;
+    }
+  }
+  std::size_t start = 0;
+  while (true) {
+    const auto end = value.find('/', start);
+    const auto segment =
+        value.substr(start, end == std::string::npos ? std::string::npos : end - start);
+    if (segment == "..") {
+      return false;
+    }
+    if (end == std::string::npos) {
+      return true;
+    }
+    start = end + 1;
+  }
+}
+
 bool isValidSubdomainLabel(const std::string& label) {
   if (label.empty() || label.size() > 63) {
     return false;
@@ -335,9 +370,25 @@ Application ApplicationService::parseBody(const nlohmann::json& body, const Appl
     app.icon = icon;
   }
   app.branch = body.value("branch", app.branch.empty() ? "main" : app.branch);
-  app.baseDirectory = body.value("baseDirectory", app.baseDirectory.empty() ? "/" : app.baseDirectory);
-  app.dockerfilePath =
-      body.value("dockerfilePath", app.dockerfilePath.empty() ? "Dockerfile" : app.dockerfilePath);
+  app.baseDirectory = app.baseDirectory.empty() ? "/" : app.baseDirectory;
+  app.dockerfilePath = app.dockerfilePath.empty() ? "Dockerfile" : app.dockerfilePath;
+  // Validated only when sent, so unrelated updates never reject a value stored earlier.
+  if (body.contains("baseDirectory")) {
+    const auto baseDirectory = trimCopy(body.at("baseDirectory").get<std::string>());
+    if (!isSafeRepoPath(baseDirectory)) {
+      throw std::invalid_argument("baseDirectory must be a path inside the repository");
+    }
+    app.baseDirectory = baseDirectory.empty() ? "/" : baseDirectory;
+  }
+  if (body.contains("dockerfilePath")) {
+    // Relative to the base directory: a leading slash would make the build ignore it.
+    auto dockerfilePath = trimCopy(body.at("dockerfilePath").get<std::string>());
+    dockerfilePath.erase(0, dockerfilePath.find_first_not_of('/'));
+    if (!isSafeRepoPath(dockerfilePath)) {
+      throw std::invalid_argument("dockerfilePath must be a path inside the repository");
+    }
+    app.dockerfilePath = dockerfilePath.empty() ? "Dockerfile" : dockerfilePath;
+  }
   if (body.contains("portMappings")) {
     if (actor.role != "admin") {
       throw ForbiddenError("Only an admin can set port mappings");

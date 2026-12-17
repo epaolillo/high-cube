@@ -750,6 +750,10 @@ export default function ApplicationDetailPage({ id: propId }: { id?: number } = 
   const sourceType = Form.useWatch('source', sourceForm);
   const sourceGithubAppId = Form.useWatch('githubAppId', sourceForm);
   const sourceRepoFullName = Form.useWatch('repoFullName', sourceForm);
+  const sourceRepoUrl = Form.useWatch('repoUrl', sourceForm);
+  const sourceBranch = Form.useWatch('branch', sourceForm);
+  const sourceBaseDirectory = Form.useWatch('baseDirectory', sourceForm);
+  const sourceDockerfilePath = Form.useWatch('dockerfilePath', sourceForm);
   const [volumeModal, setVolumeModal] = useState<null | { mode: 'create' | 'edit'; volume?: VolumeRow }>(
     null,
   );
@@ -1070,6 +1074,8 @@ export default function ApplicationDetailPage({ id: propId }: { id?: number } = 
       repoFullName: app.repoFullName,
       repoUrl: app.repoUrl,
       branch: app.branch || 'main',
+      baseDirectory: app.baseDirectory || '/',
+      dockerfilePath: app.dockerfilePath || 'Dockerfile',
     });
     setSourceOpen(true);
   };
@@ -1080,6 +1086,8 @@ export default function ApplicationDetailPage({ id: propId }: { id?: number } = 
     const patch: Record<string, unknown> = {
       source: values.source,
       branch: values.branch,
+      baseDirectory: String(values.baseDirectory || '').trim() || '/',
+      dockerfilePath: String(values.dockerfilePath || '').trim() || 'Dockerfile',
     };
     if (values.source === 'github_app') {
       patch.githubAppId = values.githubAppId;
@@ -2744,6 +2752,24 @@ export default function ApplicationDetailPage({ id: propId }: { id?: number } = 
           <Form.Item name="branch" label={t('branch')} rules={[{ required: true }]}>
             {sourceType === 'github_app' ? <Select showSearch options={githubBranches} /> : <Input />}
           </Form.Item>
+          <Form.Item name="baseDirectory" label={t('baseDirectory')} extra={t('baseDirectoryHint')}>
+            <Input placeholder="/" />
+          </Form.Item>
+          <Form.Item name="dockerfilePath" label={t('dockerfilePath')} extra={t('dockerfilePathHint')}>
+            <Input placeholder="Dockerfile" />
+          </Form.Item>
+          {/* The Dockerfile lookup relies on an admin-only endpoint. */}
+          {isAdmin && (
+            <DockerfileExposeHint
+              source={sourceType}
+              githubAppId={sourceGithubAppId}
+              repo={sourceRepoFullName}
+              repoUrl={sourceRepoUrl}
+              branch={sourceBranch}
+              baseDirectory={sourceBaseDirectory}
+              dockerfilePath={sourceDockerfilePath}
+            />
+          )}
         </Form>
       </Modal>
     </div>
